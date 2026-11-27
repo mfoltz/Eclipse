@@ -70,6 +70,8 @@ internal class CanvasService
         {
             InitializeUI();
             InitializeAbilitySlotButtons();
+            if (Plugin.UseGamepadHUD)
+                SyncAdaptiveElements(IsGamepad);
         }
         catch (Exception ex)
         {
@@ -198,7 +200,7 @@ internal class CanvasService
 
             try
             {
-                if (!_shiftActive && LocalCharacter.TryGetComponent(out AbilityBar_Shared abilityBar_Shared))
+                if (_abilityDummyObject != null && !_shiftActive && LocalCharacter.TryGetComponent(out AbilityBar_Shared abilityBar_Shared))
                 {
                     Entity abilityGroupEntity = abilityBar_Shared.CastGroup.GetEntityOnServer();
 
@@ -321,6 +323,9 @@ internal class CanvasService
         AdaptiveElements.Clear();
 
         Sprites.Clear();
+        _abilityDummyObject = null;
+        _abilityBarEntry = null;
+        _keybindObject = null;
     }
     public static class InitializeHUD
     {
@@ -413,11 +418,14 @@ internal class CanvasService
         }
         public static void InitializeAbilitySlotButtons()
         {
+            var gamepadBar = GetGamepadBottomBar();
             foreach (var keyValuePair in UiElementsConfigured)
             {
                 if (keyValuePair.Value && AbilitySlotNamePaths.ContainsKey(keyValuePair.Key))
                 {
-                    GameObject abilitySlotObject = GameObject.Find(AbilitySlotNamePaths[keyValuePair.Key]);
+                    GameObject abilitySlotObject = gamepadBar != null
+                        ? GetGamepadAbilitySlot(gamepadBar.AbilityBar, keyValuePair.Key)?.gameObject
+                        : GameObject.Find(AbilitySlotNamePaths[keyValuePair.Key]);
                     if (abilitySlotObject == null)
                     {
                         Core.Log.LogWarning($"Ability slot '{keyValuePair.Key}' not found; skipping click toggle binding.");
@@ -440,14 +448,22 @@ internal class CanvasService
                 }
             }
         }
+
         public static void InitializeBloodButton()
         {
-            GameObject bloodObject = GameObject.Find("HUDCanvas(Clone)/BottomBarCanvas/BottomBar(Clone)/Content/BloodOrbParent/BloodOrb/BlackBackground/Blood");
+            var gamepadBar = GetGamepadBottomBar();
+            GameObject bloodObject = gamepadBar != null
+                ? gamepadBar.BloodOrb?.BloodFillImage?.gameObject
+                : GameObject.Find("HUDCanvas(Clone)/BottomBarCanvas/BottomBar(Clone)/Content/BloodOrbParent/BloodOrb/BlackBackground/Blood");
 
             if (bloodObject != null)
             {
                 SimpleStunButton stunButton = bloodObject.AddComponent<SimpleStunButton>();
                 stunButton.onClick.AddListener(new Action(ToggleHUD.ToggleAllObjects));
+            }
+            else if (gamepadBar != null)
+            {
+                Core.Log.LogWarning("Gamepad blood orb graphic not found; skipping the Eclipse HUD toggle.");
             }
         }
         public static bool InitializeAttributeValues(InventorySubMenu inventorySubMenu)
@@ -1657,6 +1673,9 @@ internal class CanvasService
         }
         static void ShiftSlotToggle()
         {
+            if (_abilityDummyObject == null)
+                return;
+
             bool active = !_abilityDummyObject.activeSelf;
 
             _abilityDummyObject.SetActive(active);
@@ -1692,7 +1711,45 @@ internal class CanvasService
     }
     public static class InputHUD
     {
-        public static bool IsGamepad => InputActionSystemPatch.IsGamepad;
+        public static bool IsGamepad => Plugin.UseGamepadHUD && UIDataSystem?.UI?.BottomBar != null
+            ? UIDataSystem.IsGamepadHUD
+            : InputActionSystemPatch.IsGamepad;
+
+        internal static BottomBarParent GetGamepadBottomBar() => Plugin.UseGamepadHUD && UIDataSystem?.IsGamepadHUD == true
+            ? UIDataSystem.UI.BottomBar
+            : null;
+
+        internal static AbilityBarEntry GetGamepadAbilitySlot(AbilityBarParent abilityBar, UIElement element)
+        {
+            var entries = abilityBar?.Entries;
+            if (entries == null)
+                return null;
+
+            var input = element switch
+            {
+                UIElement.Experience => ButtonInputAction.Primary,
+                UIElement.Legacy => ButtonInputAction.WeaponSkill1,
+                UIElement.Expertise => ButtonInputAction.WeaponSkill2,
+                UIElement.Familiars => ButtonInputAction.TravelSkill,
+                UIElement.Professions => ButtonInputAction.OffensiveSpell,
+                UIElement.Weekly => ButtonInputAction.DefensiveSpell,
+                UIElement.Daily => ButtonInputAction.UltimateSpell,
+                _ => ButtonInputAction.None
+            };
+
+            // The stock ability mapper uses the binder's input order to address the prefab's entries.
+            var inputs = AbilityBarParent.INPUTS;
+            if (input == ButtonInputAction.None || inputs == null)
+                return null;
+
+            for (int i = 0; i < inputs.Length && i < entries.Count; i++)
+            {
+                if (inputs[i] == input)
+                    return entries[i];
+            }
+
+            return null;
+        }
         static ControllerType _inputDevice = ControllerType.KeyboardAndMouse;
         public readonly struct InputAdaptiveElement(GameObject adaptiveObject, Vector2 keyboardMousePos, Vector2 keyboardMouseAnchorMin,
             Vector2 keyboardMouseAnchorMax, Vector2 keyboardMousePivot, Vector3 keyboardMouseScale, Vector2 controllerPos,
@@ -1774,108 +1831,127 @@ internal class CanvasService
             ref TextMeshProUGUI cooldownText, ref GameObject chargeCooldownTextObject, ref Image cooldownFill,
             ref TextMeshProUGUI chargeCooldownText, ref Image chargeCooldownFillImage, ref GameObject chargeCooldownFillObject,
             ref GameObject abilityEmptyIcon, ref GameObject abilityIcon, ref GameObject keybindObject)
+        {
+            var gamepadBar = GetGamepadBottomBar();
+            GameObject abilityDummyObject = gamepadBar != null
+                ? GetGamepadAbilitySlot(gamepadBar.AbilityBar, UIElement.Experience)?.gameObject
+                : GameObject.Find("HUDCanvas(Clone)/BottomBarCanvas/BottomBar(Clone)/Content/Background/AbilityBar/Abilities/AbilityBarEntry_Dummy/");
+
+            if (abilityDummyObject != null)
+            {
+                GameObject abilitiesObject = gamepadBar != null
+                    ? abilityDummyObject.transform.parent?.gameObject
+                    : GameObject.Find("HUDCanvas(Clone)/BottomBarCanvas/BottomBar(Clone)/Content/Background/AbilityBar/Abilities/");
+                if (abilitiesObject == null)
                 {
-                    GameObject abilityDummyObject = GameObject.Find("HUDCanvas(Clone)/BottomBarCanvas/BottomBar(Clone)/Content/Background/AbilityBar/Abilities/AbilityBarEntry_Dummy/");
+                    Core.Log.LogWarning("AbilityBar abilities container is null; shift slot disabled.");
+                    return;
+                }
 
-                    if (abilityDummyObject != null)
-                    {
-                        GameObject abilitiesObject = GameObject.Find("HUDCanvas(Clone)/BottomBarCanvas/BottomBar(Clone)/Content/Background/AbilityBar/Abilities/");
-                        if (abilitiesObject == null)
-                        {
-                            Core.Log.LogWarning("AbilityBar abilities container is null; shift slot disabled.");
-                            return;
-                        }
+                shiftSlotObject = UnityEngine.Object.Instantiate(abilityDummyObject);
+                RectTransform rectTransform = shiftSlotObject.GetComponent<RectTransform>();
+                RectTransform abilitiesTransform = abilitiesObject.GetComponent<RectTransform>();
 
-                        shiftSlotObject = UnityEngine.Object.Instantiate(abilityDummyObject);
-                        RectTransform rectTransform = shiftSlotObject.GetComponent<RectTransform>();
-                        RectTransform abilitiesTransform = abilitiesObject.GetComponent<RectTransform>();
+                if (rectTransform == null || abilitiesTransform == null)
+                {
+                    Core.Log.LogWarning("AbilityBar transform data is unavailable; shift slot disabled.");
+                    UnityEngine.Object.Destroy(shiftSlotObject);
+                    shiftSlotObject = null;
+                    return;
+                }
 
-                        if (rectTransform == null || abilitiesTransform == null)
-                        {
-                            Core.Log.LogWarning("AbilityBar transform data is unavailable; shift slot disabled.");
-                            UnityEngine.Object.Destroy(shiftSlotObject);
-                            shiftSlotObject = null;
-                            return;
-                        }
+                UnityEngine.Object.DontDestroyOnLoad(shiftSlotObject);
+                SceneManager.MoveGameObjectToScene(shiftSlotObject, SceneManager.GetSceneByName("VRisingWorld"));
 
-                        UnityEngine.Object.DontDestroyOnLoad(shiftSlotObject);
-                        SceneManager.MoveGameObjectToScene(shiftSlotObject, SceneManager.GetSceneByName("VRisingWorld"));
+                shiftSlotObject.transform.SetParent(abilitiesTransform, false);
+                shiftSlotObject.SetActive(false);
 
-                        shiftSlotObject.transform.SetParent(abilitiesTransform, false);
-                        shiftSlotObject.SetActive(false);
+                shiftSlotEntry = shiftSlotObject.GetComponent<AbilityBarEntry>();
+                if (shiftSlotEntry == null)
+                {
+                    Core.Log.LogWarning("AbilityBarEntry component is unavailable; skipping the Shift slot.");
+                    UnityEngine.Object.Destroy(shiftSlotObject);
+                    shiftSlotObject = null;
+                    return;
+                }
 
-                        shiftSlotEntry = shiftSlotObject.GetComponent<AbilityBarEntry>();
-                        shiftSlotEntry._CurrentUIState.CachedInputVersion = 3;
-                        uiState = shiftSlotEntry._CurrentUIState;
+                shiftSlotEntry._CurrentUIState.CachedInputVersion = 3;
+                uiState = shiftSlotEntry._CurrentUIState;
 
-                        cooldownObject = FindTargetUIObject(rectTransform, "CooldownParent").gameObject;
-                        cooldownText = FindTargetUIObject(rectTransform, "Cooldown").GetComponent<TextMeshProUGUI>();
-                        cooldownText.SetText("");
-                        cooldownText.alpha = 1f;
-                        cooldownText.color = Color.white;
-                        cooldownText.enabled = true;
+                cooldownObject = FindTargetUIObject(rectTransform, "CooldownParent");
+                cooldownText = gamepadBar != null ? shiftSlotEntry.CooldownText : FindTargetUIObject(rectTransform, "Cooldown")?.GetComponent<TextMeshProUGUI>();
+                cooldownFill = gamepadBar != null ? shiftSlotEntry.CooldownFillImage : FindTargetUIObject(rectTransform, "CooldownOverlayFill")?.GetComponent<Image>();
+                chargeCooldownFillImage = gamepadBar != null ? shiftSlotEntry.ChargesCooldownImage : FindTargetUIObject(rectTransform, "ChargeCooldownImage")?.GetComponent<Image>();
+                chargeCooldownText = gamepadBar != null ? shiftSlotEntry.ChargesText : FindTargetUIObject(rectTransform, "ChargeCooldown")?.GetComponent<TextMeshProUGUI>();
+                abilityEmptyIcon = gamepadBar != null ? shiftSlotEntry.EmptyAblityIconImage?.gameObject : FindTargetUIObject(rectTransform, "EmptyIcon");
+                abilityIcon = gamepadBar != null ? shiftSlotEntry.AbilityIconImage?.gameObject : FindTargetUIObject(rectTransform, "Icon");
+                TextMeshProUGUI keybindText = gamepadBar != null
+                    ? shiftSlotEntry.KeybindText
+                    : rectTransform.Find("KeybindBackground/Keybind")?.GetComponent<TextMeshProUGUI>();
+                if (cooldownObject == null || cooldownText == null || cooldownFill == null || chargeCooldownFillImage == null
+                    || chargeCooldownText == null || abilityEmptyIcon == null || abilityIcon == null || keybindText == null)
+                {
+                    Core.Log.LogWarning("Ability bar entry is missing a Shift slot graphic; skipping the Shift slot.");
+                    UnityEngine.Object.Destroy(shiftSlotObject);
+                    shiftSlotObject = null;
+                    shiftSlotEntry = null;
+                    return;
+                }
 
-                        cooldownFill = FindTargetUIObject(rectTransform, "CooldownOverlayFill").GetComponent<Image>();
-                        cooldownFill.fillAmount = 0f;
-                        cooldownFill.enabled = true;
+                cooldownText.SetText("");
+                cooldownText.alpha = 1f;
+                cooldownText.color = Color.white;
+                cooldownText.enabled = true;
 
-                        chargeCooldownFillObject = FindTargetUIObject(rectTransform, "ChargeCooldownImage");
-                        chargeCooldownFillImage = chargeCooldownFillObject.GetComponent<Image>();
-                        chargeCooldownFillImage.fillOrigin = 2;
-                        chargeCooldownFillImage.fillAmount = 0f;
-                        chargeCooldownFillImage.fillMethod = Image.FillMethod.Radial360;
-                        chargeCooldownFillImage.fillClockwise = true;
-                        chargeCooldownFillImage.enabled = true;
+                cooldownFill.fillAmount = 0f;
+                cooldownFill.enabled = true;
 
-                        chargeCooldownTextObject = FindTargetUIObject(rectTransform, "ChargeCooldown");
-                        chargeCooldownText = chargeCooldownTextObject.GetComponent<TextMeshProUGUI>();
-                        chargeCooldownText.SetText("");
-                        chargeCooldownText.alpha = 1f;
-                        chargeCooldownText.color = Color.white;
-                        chargeCooldownText.enabled = true;
+                chargeCooldownFillObject = chargeCooldownFillImage.gameObject;
+                chargeCooldownFillImage.fillOrigin = 2;
+                chargeCooldownFillImage.fillAmount = 0f;
+                chargeCooldownFillImage.fillMethod = Image.FillMethod.Radial360;
+                chargeCooldownFillImage.fillClockwise = true;
+                chargeCooldownFillImage.enabled = true;
 
-                        // chargeUpFill = FindTargetUIObject(rectTransform, "ChargeUpFill").GetComponent<Image>();
-                        // chargeUpFill.fillAmount = 0f;
-                        // chargeUpFill.enabled = true;
+                chargeCooldownTextObject = chargeCooldownText.gameObject;
+                chargeCooldownText.SetText("");
+                chargeCooldownText.alpha = 1f;
+                chargeCooldownText.color = Color.white;
+                chargeCooldownText.enabled = true;
 
-                        abilityEmptyIcon = FindTargetUIObject(rectTransform, "EmptyIcon");
-                        abilityEmptyIcon.SetActive(false);
+                // chargeUpFill = FindTargetUIObject(rectTransform, "ChargeUpFill").GetComponent<Image>();
+                // chargeUpFill.fillAmount = 0f;
+                // chargeUpFill.enabled = true;
 
-                        abilityIcon = FindTargetUIObject(rectTransform, "Icon");
-                        abilityIcon.SetActive(true);
+                abilityEmptyIcon.SetActive(false);
 
-                        keybindObject = GameObject.Find("HUDCanvas(Clone)/BottomBarCanvas/BottomBar(Clone)/Content/Background/AbilityBar/Abilities/AbilityBarEntry_Dummy(Clone)/KeybindBackground/Keybind/");
-                        if (keybindObject == null)
-                        {
-                            Core.Log.LogWarning("Shift slot keybind object is null; shift slot disabled.");
-                            UnityEngine.Object.Destroy(shiftSlotObject);
-                            shiftSlotObject = null;
-                            return;
-                        }
+                abilityIcon.SetActive(true);
 
-                        TextMeshProUGUI keybindText = keybindObject.GetComponent<TextMeshProUGUI>();
-                        keybindText.SetText("Shift");
-                        keybindText.enabled = true;
+                keybindObject = keybindText.gameObject;
+                keybindText.SetText("Shift");
+                keybindText.enabled = true;
+                if (gamepadBar != null && shiftSlotEntry.KeybindImageContainer != null)
+                    shiftSlotEntry.KeybindImageContainer.SetActive(false);
 
-                        //RectTransform layoutTransform = keybindImageLayout.GetComponent<RectTransform>();
-                        //keybindImageObject = GameObject.Find("HUDCanvas(Clone)/BottomBarCanvas/BottomBar(Clone)/Content/Background/AbilityBar/Abilities/AbilityBarEntry_Dummy(Clone)/KeybindBackground/KeybindImageLayout/KeybindImage/");
-                        //keybindImage = keybindImageObject.GetComponent<Image>();
-                        //keybindImageObject.SetActive(false);
+                //RectTransform layoutTransform = keybindImageLayout.GetComponent<RectTransform>();
+                //keybindImageObject = GameObject.Find("HUDCanvas(Clone)/BottomBarCanvas/BottomBar(Clone)/Content/Background/AbilityBar/Abilities/AbilityBarEntry_Dummy(Clone)/KeybindBackground/KeybindImageLayout/KeybindImage/");
+                //keybindImage = keybindImageObject.GetComponent<Image>();
+                //keybindImageObject.SetActive(false);
 
-                        ObjectStates.Add(shiftSlotObject, true);
+                ObjectStates.Add(shiftSlotObject, true);
                 DataHUD.GameObjects.Add(UIElement.ShiftSlot, shiftSlotObject);
 
-                        SimpleStunButton stunButton = shiftSlotObject.AddComponent<SimpleStunButton>();
-                        if (ToggleHUD.ActionToggles.TryGetValue((int)UIElement.ShiftSlot, out var toggleAction))
-                        {
-                            stunButton.onClick.AddListener(new Action(toggleAction));
-                        }
-                    }
-                    else
-                    {
-                        Core.Log.LogWarning("AbilityBarEntry_Dummy is null!");
-                    }
+                SimpleStunButton stunButton = shiftSlotObject.AddComponent<SimpleStunButton>();
+                if (ToggleHUD.ActionToggles.TryGetValue((int)UIElement.ShiftSlot, out var toggleAction))
+                {
+                    stunButton.onClick.AddListener(new Action(toggleAction));
                 }
+            }
+            else
+            {
+                Core.Log.LogWarning("AbilityBarEntry_Dummy is null!");
+            }
+        }
         public static void ConfigureQuestWindow(ref GameObject questObject, UIElement questType, Color headerColor,
             ref LocalizedText header, ref LocalizedText subHeader, ref Image questIcon)
         {

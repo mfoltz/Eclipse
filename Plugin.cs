@@ -51,6 +51,7 @@ internal class Plugin : BasePlugin
         => _eclipsed.Value;
     public static bool UseEmberglassBridge
         => _useEmberglassBridge.Value;
+    internal static bool UseGamepadHUD { get; private set; }
     public override void Load()
     {
         Instance = this;
@@ -63,6 +64,9 @@ internal class Plugin : BasePlugin
 
         InitConfig();
         _harmony = Harmony.CreateAndPatchAll(Assembly.GetExecutingAssembly());
+        if (UseGamepadHUD)
+            Patches.GamepadHUDPatch.Install(_harmony);
+
         EmberglassEclipseBridge.Initialize();
         Core.Log.LogInfo($"{MyPluginInfo.PLUGIN_NAME}[{MyPluginInfo.PLUGIN_VERSION}] loaded on client; waiting for game data and UI hooks.");
     }
@@ -88,6 +92,7 @@ internal class Plugin : BasePlugin
         _attributeBuffs = InitConfigEntry("UIOptions", "AttributeBuffs", false, "Enable/Disable applying Bloodcraft bonus stats to the character attribute buffer. Leave disabled if another client UI mod is also installed or if startup crashes occur.");
         _eclipsed = InitConfigEntry("UIOptions", "Eclipsed", true, "Set to false for slower update intervals (0.1s -> 1s) if performance is negatively impacted.");
         _useEmberglassBridge = InitConfigEntry("UIOptions", "UseEmberglassBridge", false, "Use Emberglass for the Bloodcraft/Eclipse bridge when Emberglass is installed. Falls back to the legacy chat bridge when disabled or unavailable.");
+        UseGamepadHUD = InitConfigEntry("UIOptions", "UseGamepadHUD", false, "Keep the gamepad bottom bar visible with either input scheme. Uses the active keyboard and mouse or gamepad bindings for prompts. Restart the client to apply.").Value;
     }
     static ConfigEntry<T> InitConfigEntry<T>(string section, string key, T defaultValue, string description)
     {
@@ -113,6 +118,7 @@ internal class Plugin : BasePlugin
     {
         _harmony?.UnpatchSelf();
         _harmony = null;
+        Patches.GamepadHUDPatch.Reset();
         Core.Reset();
         return true;
     }
