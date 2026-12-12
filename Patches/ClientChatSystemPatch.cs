@@ -45,15 +45,6 @@ internal static class ClientChatSystemPatch
         IsDebugEvent = false,
     };
 
-    public const string V1_3 = "1.3";
-    public const string VERSION = MyPluginInfo.PLUGIN_VERSION;
-    public enum NetworkEventSubType
-    {
-        RegisterUser,
-        ProgressToClient,
-        ConfigsToClient
-    }
-
     public static BufferLookup<ModifyUnitStatBuff_DOTS> ModifyUnitStatBuffLookup
         => _modifyUnitStatBuffLookup;
 
@@ -77,10 +68,7 @@ internal static class ClientChatSystemPatch
 
             try
             {
-                string stringId = LocalUser.GetUser().PlatformId.ToString();
-                string message = $"{VERSION};{stringId}";
-
-                SendMessageDelayRoutine(__instance, message, VERSION).Run();
+                SendRegistrationDelayRoutine(__instance, LocalUser.GetUser().PlatformId).Run();
             }
             catch (Exception ex)
             {
@@ -116,24 +104,15 @@ internal static class ClientChatSystemPatch
             _modifyUnitStatBuffLookup.Update(__instance);
         }
     }
-    static IEnumerator SendMessageDelayRoutine(ClientChatSystem __instance, string message, string modVersion)
+    static IEnumerator SendRegistrationDelayRoutine(ClientChatSystem __instance, ulong platformId)
     {
         yield return WaitForSeconds;
 
-        SendMessage(NetworkEventSubType.RegisterUser, message, modVersion);
+        SendRegistration(EclipseProtocol.CreateRegistration(platformId, Core.NEW_SHARED_KEY));
         _modifyUnitStatBuffLookup = __instance.GetBufferLookup<ModifyUnitStatBuff_DOTS>(false);
     }
-    static void SendMessage(NetworkEventSubType subType, string message, string modVersion)
+    static void SendRegistration(string messageWithMAC)
     {
-        string intermediateMessage = $"[ECLIPSE][{(int)subType}]:{message}";
-        string messageWithMAC = modVersion switch
-        {
-            _ when modVersion.StartsWith(V1_3) => $"{intermediateMessage};mac{GenerateMACV1_3(intermediateMessage)}",
-            _ => string.Empty
-        };
-
-        if (string.IsNullOrEmpty(messageWithMAC)) return;
-
         if (EmberglassEclipseBridge.TrySendRegistration(messageWithMAC))
         {
             return;
@@ -271,15 +250,6 @@ internal static class ClientChatSystemPatch
         return CryptographicOperations.FixedTimeEquals(
             Encoding.UTF8.GetBytes(recalculatedMAC),
             Encoding.UTF8.GetBytes(receivedMAC));
-    }
-    static string GenerateMACV1_3(string message)
-    {
-        using var hmac = new HMACSHA256(Core.NEW_SHARED_KEY);
-        byte[] messageBytes = Encoding.UTF8.GetBytes(message);
-
-        byte[] hashBytes = hmac.ComputeHash(messageBytes);
-
-        return Convert.ToBase64String(hashBytes);
     }
     static void OnInputChange()
     {

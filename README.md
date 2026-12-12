@@ -24,6 +24,10 @@ Jairon O.; Odjit; Jera; Kokuren TCG and Gaming Shop; Rexxn; Eduardo G.; DirtyMik
 
 - **Experience Bar**: `ExperienceBar` (bool, default: true)  
   Enable or disable the experience bar.
+- **Gamepad HUD** (`UseGamepadHUD`, default `false`)
+  Set `UseGamepadHUD = true` under `[UIOptions]` and restart the client to keep the gamepad bottom bar with keyboard and mouse.
+  Prompts follow your active bindings. All eight item slots work directly without a controller modifier.
+  With Bloodcraft, enabled Experience, Legacy, Expertise and Familiar bars appear above the slots and abilities.
 - **Show Prestige**: `ShowPrestige` (bool, default: true)  
   Enable or disable showing prestige levels.
 - **Legacy Bar**: `LegacyBar` (bool, default: true)  

@@ -45,6 +45,18 @@ internal class CanvasService
         => ClientChatSystemPatch.ModifyUnitStatBuffLookup;
     static bool Eclipsed { get; } = Plugin.Eclipsed;
     static bool AttributeBuffs => Plugin.AttributeBuffsEnabled;
+    static bool _usesGamepadExperienceBar;
+    static bool _usesGamepadLegacyBar;
+    static bool _usesGamepadExpertiseBar;
+    static bool _usesGamepadFamiliarBar;
+    static CanvasGroup _gamepadSecondaryProgress;
+
+    internal void SetGamepadSecondaryProgressVisible(bool visible)
+    {
+        if (_gamepadSecondaryProgress != null)
+            _gamepadSecondaryProgress.alpha = visible ? 1f : 0f;
+    }
+
     public static WaitForSeconds WaitForSeconds { get; } = Eclipsed
         ? new WaitForSeconds(0.1f)
         : new WaitForSeconds(1f);
@@ -96,8 +108,13 @@ internal class CanvasService
             {
                 try
                 {
-                    UpdateBar(_experienceProgress, _experienceLevel, _experienceMaxLevel, _experiencePrestige, _experienceText, _experienceHeader, _experienceFill, UIElement.Experience);
-                    UpdateClass(_classType, _experienceClassText);
+                    if (_usesGamepadExperienceBar)
+                        UpdateGamepadProgressBar(_experienceProgress, _experienceLevel, _experienceMaxLevel, _experiencePrestige, _experienceText, _experienceFill);
+                    else
+                    {
+                        UpdateBar(_experienceProgress, _experienceLevel, _experienceMaxLevel, _experiencePrestige, _experienceText, _experienceHeader, _experienceFill, UIElement.Experience);
+                        UpdateClass(_classType, _experienceClassText);
+                    }
                 }
                 catch (Exception e)
                 {
@@ -111,8 +128,13 @@ internal class CanvasService
             {
                 try
                 {
-                    UpdateBar(_legacyProgress, _legacyLevel, _legacyMaxLevel, _legacyPrestige, _legacyText, _legacyHeader, _legacyFill, UIElement.Legacy, _legacyType);
-                    UpdateBloodStats(_legacyBonusStats, [_firstLegacyStat, _secondLegacyStat, _thirdLegacyStat], ref buffer, GetBloodStatInfo);
+                    if (_usesGamepadLegacyBar)
+                        UpdateGamepadProgressBar(_legacyProgress, _legacyLevel, _legacyMaxLevel, _legacyPrestige, _legacyText, _legacyFill, _legacyType == "Frailed");
+                    else
+                    {
+                        UpdateBar(_legacyProgress, _legacyLevel, _legacyMaxLevel, _legacyPrestige, _legacyText, _legacyHeader, _legacyFill, UIElement.Legacy, _legacyType);
+                        UpdateBloodStats(_legacyBonusStats, [_firstLegacyStat, _secondLegacyStat, _thirdLegacyStat], ref buffer, GetBloodStatInfo);
+                    }
                 }
                 catch (Exception e)
                 {
@@ -124,8 +146,13 @@ internal class CanvasService
             {
                 try
                 {
-                    UpdateBar(_expertiseProgress, _expertiseLevel, _expertiseMaxLevel, _expertisePrestige, _expertiseText, _expertiseHeader, _expertiseFill, UIElement.Expertise, _expertiseType);
-                    UpdateWeaponStats(_expertiseBonusStats, [_firstExpertiseStat, _secondExpertiseStat, _thirdExpertiseStat], ref buffer, GetWeaponStatInfo);
+                    if (_usesGamepadExpertiseBar)
+                        UpdateGamepadProgressBar(_expertiseProgress, _expertiseLevel, _expertiseMaxLevel, _expertisePrestige, _expertiseText, _expertiseFill);
+                    else
+                    {
+                        UpdateBar(_expertiseProgress, _expertiseLevel, _expertiseMaxLevel, _expertisePrestige, _expertiseText, _expertiseHeader, _expertiseFill, UIElement.Expertise, _expertiseType);
+                        UpdateWeaponStats(_expertiseBonusStats, [_firstExpertiseStat, _secondExpertiseStat, _thirdExpertiseStat], ref buffer, GetWeaponStatInfo);
+                    }
                 }
                 catch (Exception e)
                 {
@@ -150,8 +177,16 @@ internal class CanvasService
             {
                 try
                 {
-                    UpdateBar(_familiarProgress, _familiarLevel, _familiarMaxLevel, _familiarPrestige, _familiarText, _familiarHeader, _familiarFill, UIElement.Familiars, _familiarName);
-                    UpdateFamiliarStats(_familiarStats, [_familiarMaxHealth, _familiarPhysicalPower, _familiarSpellPower]);
+                    if (_usesGamepadFamiliarBar)
+                    {
+                        bool unavailable = string.IsNullOrEmpty(_familiarName) || _familiarName == "Familiar";
+                        UpdateGamepadProgressBar(_familiarProgress, _familiarLevel, _familiarMaxLevel, _familiarPrestige, _familiarText, _familiarFill, unavailable);
+                    }
+                    else
+                    {
+                        UpdateBar(_familiarProgress, _familiarLevel, _familiarMaxLevel, _familiarPrestige, _familiarText, _familiarHeader, _familiarFill, UIElement.Familiars, _familiarName);
+                        UpdateFamiliarStats(_familiarStats, [_familiarMaxHealth, _familiarPhysicalPower, _familiarSpellPower]);
+                    }
                 }
                 catch (Exception e)
                 {
@@ -317,6 +352,13 @@ internal class CanvasService
         AttributeObjects.Clear();
 
         _attributeObjectPrefab = null;
+        _usesGamepadExperienceBar = false;
+        _usesGamepadLegacyBar = false;
+        _usesGamepadExpertiseBar = false;
+        _usesGamepadFamiliarBar = false;
+        if (_gamepadSecondaryProgress != null)
+            UnityEngine.Object.Destroy(_gamepadSecondaryProgress.gameObject);
+        _gamepadSecondaryProgress = null;
 
         BloodAttributeTexts.Clear();
         WeaponAttributeTexts.Clear();
@@ -363,30 +405,54 @@ internal class CanvasService
         {
             if (_experienceBar)
             {
-                ConfigureHorizontalProgressBar(ref _experienceBarGameObject, ref _experienceInformationPanel,
-                ref _experienceFill, ref _experienceText, ref _experienceHeader, UIElement.Experience, Color.green,
-                ref _experienceFirstText, ref _experienceClassText, ref _experienceSecondText);
+                Sprites.TryGetValue("Icon_CastleHeart_Upgrade", out var experienceIcon);
+                _usesGamepadExperienceBar = TryConfigureGamepadProgressBar(UIElement.Experience, new Color32(0x79, 0xB6, 0x8E, 0xFF),
+                    ref _experienceBarGameObject, ref _experienceFill, ref _experienceText, experienceIcon);
+                if (!_usesGamepadExperienceBar)
+                {
+                    ConfigureHorizontalProgressBar(ref _experienceBarGameObject, ref _experienceInformationPanel,
+                        ref _experienceFill, ref _experienceText, ref _experienceHeader, UIElement.Experience, Color.green,
+                        ref _experienceFirstText, ref _experienceClassText, ref _experienceSecondText);
+                }
             }
 
             if (_legacyBar)
             {
-                ConfigureHorizontalProgressBar(ref _legacyBarGameObject, ref _legacyInformationPanel,
-                ref _legacyFill, ref _legacyText, ref _legacyHeader, UIElement.Legacy, Color.red,
-                ref _firstLegacyStat, ref _secondLegacyStat, ref _thirdLegacyStat);
+                Sprites.TryGetValue("BloodTypeFrame", out var bloodIcon);
+                _usesGamepadLegacyBar = TryConfigureGamepadProgressBar(UIElement.Legacy, new Color32(0xBD, 0x55, 0x59, 0xFF),
+                    ref _legacyBarGameObject, ref _legacyFill, ref _legacyText, bloodIcon);
+                if (!_usesGamepadLegacyBar)
+                {
+                    ConfigureHorizontalProgressBar(ref _legacyBarGameObject, ref _legacyInformationPanel,
+                        ref _legacyFill, ref _legacyText, ref _legacyHeader, UIElement.Legacy, Color.red,
+                        ref _firstLegacyStat, ref _secondLegacyStat, ref _thirdLegacyStat);
+                }
             }
 
             if (_expertiseBar)
             {
-                ConfigureHorizontalProgressBar(ref _expertiseBarGameObject, ref _expertiseInformationPanel,
-                ref _expertiseFill, ref _expertiseText, ref _expertiseHeader, UIElement.Expertise, Color.grey,
-                ref _firstExpertiseStat, ref _secondExpertiseStat, ref _thirdExpertiseStat);
+                Sprites.TryGetValue("BloodIcon_Warrior", out var weaponIcon);
+                _usesGamepadExpertiseBar = TryConfigureGamepadProgressBar(UIElement.Expertise, new Color32(0x85, 0x8A, 0x94, 0xFF),
+                    ref _expertiseBarGameObject, ref _expertiseFill, ref _expertiseText, weaponIcon);
+                if (!_usesGamepadExpertiseBar)
+                {
+                    ConfigureHorizontalProgressBar(ref _expertiseBarGameObject, ref _expertiseInformationPanel,
+                        ref _expertiseFill, ref _expertiseText, ref _expertiseHeader, UIElement.Expertise, Color.grey,
+                        ref _firstExpertiseStat, ref _secondExpertiseStat, ref _thirdExpertiseStat);
+                }
             }
 
             if (_familiarBar)
             {
-                ConfigureHorizontalProgressBar(ref _familiarBarGameObject, ref _familiarInformationPanel,
-                ref _familiarFill, ref _familiarText, ref _familiarHeader, UIElement.Familiars, Color.yellow,
-                ref _familiarMaxHealth, ref _familiarPhysicalPower, ref _familiarSpellPower);
+                Sprites.TryGetValue("BloodTypeIcon_Tiny_Beast", out var familiarIcon);
+                _usesGamepadFamiliarBar = TryConfigureGamepadProgressBar(UIElement.Familiars, new Color32(0xD4, 0xAB, 0x60, 0xFF),
+                    ref _familiarBarGameObject, ref _familiarFill, ref _familiarText, familiarIcon);
+                if (!_usesGamepadFamiliarBar)
+                {
+                    ConfigureHorizontalProgressBar(ref _familiarBarGameObject, ref _familiarInformationPanel,
+                        ref _familiarFill, ref _familiarText, ref _familiarHeader, UIElement.Familiars, Color.yellow,
+                        ref _familiarMaxHealth, ref _familiarPhysicalPower, ref _familiarSpellPower);
+                }
             }
 
             if (_questTracker)
@@ -640,11 +706,13 @@ internal class CanvasService
             "BloodTypeFrame",                // bl
             "BloodTypeIcon_Tiny_Warrior",    // wep
             // sprites for attribute page ^
+            "BloodTypeIcon_Tiny_Beast",
             "BloodIcon_Cursed",
             "BloodIcon_Small_Cursed",
             "BloodIcon_Small_Holy",
             "BloodIcon_Warrior",
             "BloodIcon_Small_Warrior",
+            "Icon_CastleHeart_Upgrade",
             "Poneti_Icon_Hammer_30",
             "Poneti_Icon_Bag",
             "Poneti_Icon_Res_93",
@@ -1425,6 +1493,17 @@ internal class CanvasService
                 }
             }
         }
+        internal static void UpdateGamepadProgressBar(float progress, int level, int maxLevel, int prestiges,
+            LocalizedText levelText, Image fill, bool unavailable = false)
+        {
+            fill.fillAmount = level == maxLevel ? 1f : progress;
+
+            string levelLabel = unavailable ? "N/A" : _showPrestige && prestiges > 0
+                ? $"Lv {level} · {IntegerToRoman(prestiges)}"
+                : $"Lv {level}";
+            if (levelText.GetText() != levelLabel)
+                levelText.ForceSet(levelLabel);
+        }
         public static void UpdateClass(PlayerClass classType, LocalizedText classText)
         {
             if (_killSwitch) return;
@@ -2085,6 +2164,153 @@ internal class CanvasService
             // controllerScale: questTransform.localScale
             );
         }
+        internal static bool TryConfigureGamepadProgressBar(UIElement element, Color32 fillColor,
+            ref GameObject barObject, ref Image barFill, ref LocalizedText barLevel, Sprite icon = null)
+        {
+            var gamepadBar = GetGamepadBottomBar();
+            if (gamepadBar == null)
+                return false;
+
+            bool isExperience = element == UIElement.Experience;
+            bool isFamiliar = element == UIElement.Familiars;
+            bool showXpText = isExperience && icon == null;
+            var nativeFill = gamepadBar.InventorySlotsFillImage;
+            var nativeLevel = gamepadBar.InventorySlotsText;
+            var nativeTrack = nativeFill != null ? nativeFill.transform.parent.GetComponent<Image>() : null;
+            var nativeHeader = showXpText
+                ? nativeTrack?.transform.Find("InvHeaderBG/InvBarHeader")?.GetComponent<LocalizedText>()
+                : null;
+            var row = element switch
+            {
+                UIElement.Experience => gamepadBar.ActionBar?.transform.Find("SlotContainerObject/TopRow"),
+                UIElement.Familiars => gamepadBar.AbilityBar?.transform.Find("Abilities/TopLayout"),
+                _ => gamepadBar.ActionBar?.transform.Find("SlotContainerObject/BottomRow/HoldActions")
+            };
+            if (nativeTrack == null || nativeLevel == null || row == null || (showXpText ? nativeHeader == null : icon == null))
+            {
+                Core.Log.LogWarning($"The gamepad visuals or row anchor for {element} are missing. Using the standard bar.");
+                return false;
+            }
+
+            // Only reuse the graphics subtree. The inventory track's CharacterHUDEntry belongs to the game.
+            var bar = new GameObject($"Eclipse_{element}Bar", new Il2CppReferenceArray<Il2CppSystem.Type>(
+                new[] { Il2CppType.Of<RectTransform>() }));
+            bar.SetActive(false);
+            var rect = bar.GetComponent<RectTransform>();
+            rect.pivot = new Vector2(0.5f, 0f);
+            const float rowGap = 4f;
+            if (isExperience)
+            {
+                rect.SetParent(row, false);
+                rect.anchorMin = rect.anchorMax = new Vector2(0.5f, 1f);
+                rect.anchoredPosition = new Vector2(0f, rowGap);
+                rect.sizeDelta = nativeTrack.rectTransform.sizeDelta;
+                bar.AddComponent<LayoutElement>().ignoreLayout = true;
+            }
+            else if (isFamiliar)
+            {
+                // TopLayout sizes itself to the three abilities. Follow its final width without affecting layout.
+                bar.AddComponent<LayoutElement>().ignoreLayout = true;
+                rect.SetParent(row, false);
+                const float inset = 4f;
+                rect.anchorMin = new Vector2(0f, 1f);
+                rect.anchorMax = Vector2.one;
+                rect.offsetMin = new Vector2(inset, rowGap);
+                rect.offsetMax = new Vector2(-inset, rowGap + nativeTrack.rectTransform.sizeDelta.y);
+            }
+            else
+            {
+                rect.SetParent(GetGamepadSecondaryProgressParent(row), false);
+                bool isLegacy = element == UIElement.Legacy;
+                const float sideInset = 5f;
+                const float halfCenterGap = 6f;
+                rect.anchorMin = new Vector2(isLegacy ? 0f : 0.5f, 1f);
+                rect.anchorMax = new Vector2(isLegacy ? 0.5f : 1f, 1f);
+                rect.offsetMin = new Vector2(isLegacy ? sideInset : halfCenterGap, rowGap);
+                rect.offsetMax = new Vector2(isLegacy ? -halfCenterGap : -sideInset,
+                    rowGap + nativeTrack.rectTransform.sizeDelta.y);
+            }
+
+            var track = bar.AddComponent<Image>();
+            track.sprite = nativeTrack.sprite;
+            track.material = nativeTrack.material;
+            track.color = nativeTrack.color;
+            track.type = nativeTrack.type;
+            track.pixelsPerUnitMultiplier = nativeTrack.pixelsPerUnitMultiplier;
+            track.preserveAspect = nativeTrack.preserveAspect;
+
+            var fill = UnityEngine.Object.Instantiate(nativeFill.gameObject, rect, false).GetComponent<Image>();
+            var level = UnityEngine.Object.Instantiate(nativeLevel.transform.parent.gameObject, rect, false)
+                .GetComponentInChildren<LocalizedText>(true);
+            if (showXpText)
+            {
+                _experienceHeader = UnityEngine.Object.Instantiate(nativeHeader.transform.parent.gameObject, rect, false)
+                    .GetComponentInChildren<LocalizedText>(true);
+            }
+            else
+            {
+                var iconObject = new GameObject("Icon", new Il2CppReferenceArray<Il2CppSystem.Type>(
+                    new[] { Il2CppType.Of<RectTransform>() }));
+                var iconRect = iconObject.GetComponent<RectTransform>();
+                iconRect.SetParent(rect, false);
+                iconRect.anchorMin = iconRect.anchorMax = new Vector2(0f, 1f);
+                iconRect.pivot = Vector2.zero;
+                // The paw has transparent padding. Keep its center aligned with the 16-unit icons.
+                iconRect.anchoredPosition = isFamiliar ? new Vector2(-2f, -1f) : new Vector2(0f, 1f);
+                iconRect.sizeDelta = isFamiliar ? new Vector2(20f, 20f) : new Vector2(16f, 16f);
+
+                var iconImage = iconObject.AddComponent<Image>();
+                iconImage.sprite = icon;
+                iconImage.preserveAspect = true;
+                if (isExperience)
+                    iconImage.color = new Color32(0xD3, 0xC5, 0xA6, 0xFF);
+            }
+            foreach (var graphic in bar.GetComponentsInChildren<Graphic>(true))
+            {
+                graphic.gameObject.layer = gamepadBar.gameObject.layer;
+                graphic.raycastTarget = false;
+            }
+
+            fill.color = fillColor;
+            fill.fillAmount = 0f;
+            barObject = bar;
+            barFill = fill;
+            barLevel = level;
+            bar.SetActive(true);
+            if (showXpText)
+                _experienceHeader.ForceSet("XP");
+            level.ForceSet("Lv 0");
+
+            // Preserve the spacing of the other Eclipse progress bars.
+            _barNumber++;
+            ObjectStates.Add(bar, true);
+            DataHUD.GameObjects.Add(element, bar);
+            return true;
+        }
+
+        static Transform GetGamepadSecondaryProgressParent(Transform itemRow)
+        {
+            if (_gamepadSecondaryProgress != null)
+                return _gamepadSecondaryProgress.transform;
+
+            var layout = new GameObject("Eclipse_SecondaryProgress", new Il2CppReferenceArray<Il2CppSystem.Type>(
+                new[] { Il2CppType.Of<RectTransform>() }));
+            var rect = layout.GetComponent<RectTransform>();
+            rect.SetParent(itemRow, false);
+            rect.anchorMin = Vector2.zero;
+            rect.anchorMax = Vector2.one;
+            rect.offsetMin = rect.offsetMax = Vector2.zero;
+            layout.AddComponent<LayoutElement>().ignoreLayout = true;
+
+            // The second slot row dims when its controller modifier is up.
+            _gamepadSecondaryProgress = layout.AddComponent<CanvasGroup>();
+            _gamepadSecondaryProgress.ignoreParentGroups = true;
+            _gamepadSecondaryProgress.blocksRaycasts = false;
+            _gamepadSecondaryProgress.interactable = false;
+            _gamepadSecondaryProgress.alpha = UIDataSystem._InputActionSystem?.ControllerType == ControllerType.KeyboardAndMouse ? 1f : 0f;
+            return rect;
+        }
+
         public static void ConfigureHorizontalProgressBar(ref GameObject barGameObject, ref GameObject informationPanelObject, ref Image fill,
             ref LocalizedText level, ref LocalizedText header, UIElement element, Color fillColor,
             ref LocalizedText firstText, ref LocalizedText secondText, ref LocalizedText thirdText)
