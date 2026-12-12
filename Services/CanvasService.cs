@@ -45,6 +45,18 @@ internal class CanvasService
         => ClientChatSystemPatch.ModifyUnitStatBuffLookup;
     static bool Eclipsed { get; } = Plugin.Eclipsed;
     static bool AttributeBuffs => Plugin.AttributeBuffsEnabled;
+    static bool _usesGamepadExperienceBar;
+    static bool _usesGamepadLegacyBar;
+    static bool _usesGamepadExpertiseBar;
+    static bool _usesGamepadFamiliarBar;
+    static CanvasGroup _gamepadSecondaryProgress;
+
+    internal void SetGamepadSecondaryProgressVisible(bool visible)
+    {
+        if (_gamepadSecondaryProgress != null)
+            _gamepadSecondaryProgress.alpha = visible ? 1f : 0f;
+    }
+
     public static WaitForSeconds WaitForSeconds { get; } = Eclipsed
         ? new WaitForSeconds(0.1f)
         : new WaitForSeconds(1f);
@@ -70,6 +82,8 @@ internal class CanvasService
         {
             InitializeUI();
             InitializeAbilitySlotButtons();
+            if (Plugin.UseGamepadHUD)
+                SyncAdaptiveElements(IsGamepad);
         }
         catch (Exception ex)
         {
@@ -94,8 +108,13 @@ internal class CanvasService
             {
                 try
                 {
-                    UpdateBar(_experienceProgress, _experienceLevel, _experienceMaxLevel, _experiencePrestige, _experienceText, _experienceHeader, _experienceFill, UIElement.Experience);
-                    UpdateClass(_classType, _experienceClassText);
+                    if (_usesGamepadExperienceBar)
+                        UpdateGamepadProgressBar(_experienceProgress, _experienceLevel, _experienceMaxLevel, _experiencePrestige, _experienceText, _experienceFill);
+                    else
+                    {
+                        UpdateBar(_experienceProgress, _experienceLevel, _experienceMaxLevel, _experiencePrestige, _experienceText, _experienceHeader, _experienceFill, UIElement.Experience);
+                        UpdateClass(_classType, _experienceClassText);
+                    }
                 }
                 catch (Exception e)
                 {
@@ -109,8 +128,13 @@ internal class CanvasService
             {
                 try
                 {
-                    UpdateBar(_legacyProgress, _legacyLevel, _legacyMaxLevel, _legacyPrestige, _legacyText, _legacyHeader, _legacyFill, UIElement.Legacy, _legacyType);
-                    UpdateBloodStats(_legacyBonusStats, [_firstLegacyStat, _secondLegacyStat, _thirdLegacyStat], ref buffer, GetBloodStatInfo);
+                    if (_usesGamepadLegacyBar)
+                        UpdateGamepadProgressBar(_legacyProgress, _legacyLevel, _legacyMaxLevel, _legacyPrestige, _legacyText, _legacyFill, _legacyType == "Frailed");
+                    else
+                        UpdateBar(_legacyProgress, _legacyLevel, _legacyMaxLevel, _legacyPrestige, _legacyText, _legacyHeader, _legacyFill, UIElement.Legacy, _legacyType);
+
+                    UpdateBonusStats(_legacyBonusStats, _usesGamepadLegacyBar ? null : [_firstLegacyStat, _secondLegacyStat, _thirdLegacyStat],
+                        ref buffer, 0, GetBloodStatInfo);
                 }
                 catch (Exception e)
                 {
@@ -122,8 +146,13 @@ internal class CanvasService
             {
                 try
                 {
-                    UpdateBar(_expertiseProgress, _expertiseLevel, _expertiseMaxLevel, _expertisePrestige, _expertiseText, _expertiseHeader, _expertiseFill, UIElement.Expertise, _expertiseType);
-                    UpdateWeaponStats(_expertiseBonusStats, [_firstExpertiseStat, _secondExpertiseStat, _thirdExpertiseStat], ref buffer, GetWeaponStatInfo);
+                    if (_usesGamepadExpertiseBar)
+                        UpdateGamepadProgressBar(_expertiseProgress, _expertiseLevel, _expertiseMaxLevel, _expertisePrestige, _expertiseText, _expertiseFill);
+                    else
+                        UpdateBar(_expertiseProgress, _expertiseLevel, _expertiseMaxLevel, _expertisePrestige, _expertiseText, _expertiseHeader, _expertiseFill, UIElement.Expertise, _expertiseType);
+
+                    UpdateBonusStats(_expertiseBonusStats, _usesGamepadExpertiseBar ? null : [_firstExpertiseStat, _secondExpertiseStat, _thirdExpertiseStat],
+                        ref buffer, 3, GetWeaponStatInfo);
                 }
                 catch (Exception e)
                 {
@@ -148,8 +177,16 @@ internal class CanvasService
             {
                 try
                 {
-                    UpdateBar(_familiarProgress, _familiarLevel, _familiarMaxLevel, _familiarPrestige, _familiarText, _familiarHeader, _familiarFill, UIElement.Familiars, _familiarName);
-                    UpdateFamiliarStats(_familiarStats, [_familiarMaxHealth, _familiarPhysicalPower, _familiarSpellPower]);
+                    if (_usesGamepadFamiliarBar)
+                    {
+                        bool unavailable = string.IsNullOrEmpty(_familiarName) || _familiarName == "Familiar";
+                        UpdateGamepadProgressBar(_familiarProgress, _familiarLevel, _familiarMaxLevel, _familiarPrestige, _familiarText, _familiarFill, unavailable);
+                    }
+                    else
+                    {
+                        UpdateBar(_familiarProgress, _familiarLevel, _familiarMaxLevel, _familiarPrestige, _familiarText, _familiarHeader, _familiarFill, UIElement.Familiars, _familiarName);
+                        UpdateFamiliarStats(_familiarStats, [_familiarMaxHealth, _familiarPhysicalPower, _familiarSpellPower]);
+                    }
                 }
                 catch (Exception e)
                 {
@@ -198,7 +235,7 @@ internal class CanvasService
 
             try
             {
-                if (!_shiftActive && LocalCharacter.TryGetComponent(out AbilityBar_Shared abilityBar_Shared))
+                if (_abilityDummyObject != null && !_shiftActive && LocalCharacter.TryGetComponent(out AbilityBar_Shared abilityBar_Shared))
                 {
                     Entity abilityGroupEntity = abilityBar_Shared.CastGroup.GetEntityOnServer();
 
@@ -315,12 +352,22 @@ internal class CanvasService
         AttributeObjects.Clear();
 
         _attributeObjectPrefab = null;
+        _usesGamepadExperienceBar = false;
+        _usesGamepadLegacyBar = false;
+        _usesGamepadExpertiseBar = false;
+        _usesGamepadFamiliarBar = false;
+        if (_gamepadSecondaryProgress != null)
+            UnityEngine.Object.Destroy(_gamepadSecondaryProgress.gameObject);
+        _gamepadSecondaryProgress = null;
 
         BloodAttributeTexts.Clear();
         WeaponAttributeTexts.Clear();
         AdaptiveElements.Clear();
 
         Sprites.Clear();
+        _abilityDummyObject = null;
+        _abilityBarEntry = null;
+        _keybindObject = null;
     }
     public static class InitializeHUD
     {
@@ -358,30 +405,54 @@ internal class CanvasService
         {
             if (_experienceBar)
             {
-                ConfigureHorizontalProgressBar(ref _experienceBarGameObject, ref _experienceInformationPanel,
-                ref _experienceFill, ref _experienceText, ref _experienceHeader, UIElement.Experience, Color.green,
-                ref _experienceFirstText, ref _experienceClassText, ref _experienceSecondText);
+                Sprites.TryGetValue("Icon_CastleHeart_Upgrade", out var experienceIcon);
+                _usesGamepadExperienceBar = TryConfigureGamepadProgressBar(UIElement.Experience, new Color32(0x79, 0xB6, 0x8E, 0xFF),
+                    ref _experienceBarGameObject, ref _experienceFill, ref _experienceText, experienceIcon);
+                if (!_usesGamepadExperienceBar)
+                {
+                    ConfigureHorizontalProgressBar(ref _experienceBarGameObject, ref _experienceInformationPanel,
+                        ref _experienceFill, ref _experienceText, ref _experienceHeader, UIElement.Experience, Color.green,
+                        ref _experienceFirstText, ref _experienceClassText, ref _experienceSecondText);
+                }
             }
 
             if (_legacyBar)
             {
-                ConfigureHorizontalProgressBar(ref _legacyBarGameObject, ref _legacyInformationPanel,
-                ref _legacyFill, ref _legacyText, ref _legacyHeader, UIElement.Legacy, Color.red,
-                ref _firstLegacyStat, ref _secondLegacyStat, ref _thirdLegacyStat);
+                Sprites.TryGetValue("BloodTypeFrame", out var bloodIcon);
+                _usesGamepadLegacyBar = TryConfigureGamepadProgressBar(UIElement.Legacy, new Color32(0xBD, 0x55, 0x59, 0xFF),
+                    ref _legacyBarGameObject, ref _legacyFill, ref _legacyText, bloodIcon);
+                if (!_usesGamepadLegacyBar)
+                {
+                    ConfigureHorizontalProgressBar(ref _legacyBarGameObject, ref _legacyInformationPanel,
+                        ref _legacyFill, ref _legacyText, ref _legacyHeader, UIElement.Legacy, Color.red,
+                        ref _firstLegacyStat, ref _secondLegacyStat, ref _thirdLegacyStat);
+                }
             }
 
             if (_expertiseBar)
             {
-                ConfigureHorizontalProgressBar(ref _expertiseBarGameObject, ref _expertiseInformationPanel,
-                ref _expertiseFill, ref _expertiseText, ref _expertiseHeader, UIElement.Expertise, Color.grey,
-                ref _firstExpertiseStat, ref _secondExpertiseStat, ref _thirdExpertiseStat);
+                Sprites.TryGetValue("BloodIcon_Warrior", out var weaponIcon);
+                _usesGamepadExpertiseBar = TryConfigureGamepadProgressBar(UIElement.Expertise, new Color32(0x85, 0x8A, 0x94, 0xFF),
+                    ref _expertiseBarGameObject, ref _expertiseFill, ref _expertiseText, weaponIcon);
+                if (!_usesGamepadExpertiseBar)
+                {
+                    ConfigureHorizontalProgressBar(ref _expertiseBarGameObject, ref _expertiseInformationPanel,
+                        ref _expertiseFill, ref _expertiseText, ref _expertiseHeader, UIElement.Expertise, Color.grey,
+                        ref _firstExpertiseStat, ref _secondExpertiseStat, ref _thirdExpertiseStat);
+                }
             }
 
             if (_familiarBar)
             {
-                ConfigureHorizontalProgressBar(ref _familiarBarGameObject, ref _familiarInformationPanel,
-                ref _familiarFill, ref _familiarText, ref _familiarHeader, UIElement.Familiars, Color.yellow,
-                ref _familiarMaxHealth, ref _familiarPhysicalPower, ref _familiarSpellPower);
+                Sprites.TryGetValue("BloodTypeIcon_Tiny_Beast", out var familiarIcon);
+                _usesGamepadFamiliarBar = TryConfigureGamepadProgressBar(UIElement.Familiars, new Color32(0xD4, 0xAB, 0x60, 0xFF),
+                    ref _familiarBarGameObject, ref _familiarFill, ref _familiarText, familiarIcon);
+                if (!_usesGamepadFamiliarBar)
+                {
+                    ConfigureHorizontalProgressBar(ref _familiarBarGameObject, ref _familiarInformationPanel,
+                        ref _familiarFill, ref _familiarText, ref _familiarHeader, UIElement.Familiars, Color.yellow,
+                        ref _familiarMaxHealth, ref _familiarPhysicalPower, ref _familiarSpellPower);
+                }
             }
 
             if (_questTracker)
@@ -413,11 +484,14 @@ internal class CanvasService
         }
         public static void InitializeAbilitySlotButtons()
         {
+            var gamepadBar = GetGamepadBottomBar();
             foreach (var keyValuePair in UiElementsConfigured)
             {
                 if (keyValuePair.Value && AbilitySlotNamePaths.ContainsKey(keyValuePair.Key))
                 {
-                    GameObject abilitySlotObject = GameObject.Find(AbilitySlotNamePaths[keyValuePair.Key]);
+                    GameObject abilitySlotObject = gamepadBar != null
+                        ? GetGamepadAbilitySlot(gamepadBar.AbilityBar, keyValuePair.Key)?.gameObject
+                        : GameObject.Find(AbilitySlotNamePaths[keyValuePair.Key]);
                     if (abilitySlotObject == null)
                     {
                         Core.Log.LogWarning($"Ability slot '{keyValuePair.Key}' not found; skipping click toggle binding.");
@@ -440,14 +514,22 @@ internal class CanvasService
                 }
             }
         }
+
         public static void InitializeBloodButton()
         {
-            GameObject bloodObject = GameObject.Find("HUDCanvas(Clone)/BottomBarCanvas/BottomBar(Clone)/Content/BloodOrbParent/BloodOrb/BlackBackground/Blood");
+            var gamepadBar = GetGamepadBottomBar();
+            GameObject bloodObject = gamepadBar != null
+                ? gamepadBar.BloodOrb?.BloodFillImage?.gameObject
+                : GameObject.Find("HUDCanvas(Clone)/BottomBarCanvas/BottomBar(Clone)/Content/BloodOrbParent/BloodOrb/BlackBackground/Blood");
 
             if (bloodObject != null)
             {
                 SimpleStunButton stunButton = bloodObject.AddComponent<SimpleStunButton>();
                 stunButton.onClick.AddListener(new Action(ToggleHUD.ToggleAllObjects));
+            }
+            else if (gamepadBar != null)
+            {
+                Core.Log.LogWarning("Gamepad blood orb graphic not found; skipping the Eclipse HUD toggle.");
             }
         }
         public static bool InitializeAttributeValues(InventorySubMenu inventorySubMenu)
@@ -624,11 +706,13 @@ internal class CanvasService
             "BloodTypeFrame",                // bl
             "BloodTypeIcon_Tiny_Warrior",    // wep
             // sprites for attribute page ^
+            "BloodTypeIcon_Tiny_Beast",
             "BloodIcon_Cursed",
             "BloodIcon_Small_Cursed",
             "BloodIcon_Small_Holy",
             "BloodIcon_Warrior",
             "BloodIcon_Small_Warrior",
+            "Icon_CastleHeart_Upgrade",
             "Poneti_Icon_Hammer_30",
             "Poneti_Icon_Bag",
             "Poneti_Icon_Res_93",
@@ -943,8 +1027,6 @@ internal class CanvasService
         public static readonly Dictionary<UnitStatType, LocalizedText> BloodAttributeTexts = [];
         public static readonly Dictionary<UnitStatType, LocalizedText> WeaponAttributeTexts = [];
 
-        public static readonly List<ModifyUnitStatBuff_DOTS> BloodStatBuffs = [default, default, default];
-        public static readonly List<ModifyUnitStatBuff_DOTS> WeaponStatBuffs = [default, default, default];
         public static void UpdateAttributeType(UnitStatType unitStatType, Sprite sprite)
         {
             if (BloodAttributeTexts.TryGetValue(unitStatType, out LocalizedText localizedText))
@@ -1077,7 +1159,7 @@ internal class CanvasService
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static string GetWeaponStatInfo(int i, string statType)
+        public static (ModifyUnitStatBuff_DOTS Buff, string Text) GetWeaponStatInfo(string statType, bool showText)
         {
             if (Enum.TryParse(statType, out WeaponStatType weaponStatType))
             {
@@ -1089,7 +1171,7 @@ internal class CanvasService
                     int statModificationId = ModificationIds.GenerateId(0, (int)weaponStatType, statValue);
                     UnitStatType unitStatType = (UnitStatType)Enum.Parse(typeof(UnitStatType), weaponStatType.ToString());
 
-                    WeaponStatBuffs[i] = new()
+                    ModifyUnitStatBuff_DOTS buff = new()
                     {
                         StatType = unitStatType,
                         ModificationType = ModificationType.Add,
@@ -1101,15 +1183,15 @@ internal class CanvasService
                         Id = new(statModificationId)
                     };
 
-                    return FormatWeaponStatBar(weaponStatType, statValue);
+                    return (buff, showText ? FormatWeaponStatBar(weaponStatType, statValue) : string.Empty);
                 }
             }
 
-            return string.Empty;
+            return default;
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static string GetBloodStatInfo(int i, string statType)
+        public static (ModifyUnitStatBuff_DOTS Buff, string Text) GetBloodStatInfo(string statType, bool showText)
         {
             if (Enum.TryParse(statType, out BloodStatType bloodStat))
             {
@@ -1118,11 +1200,10 @@ internal class CanvasService
                     float classMultiplier = ClassSynergy(bloodStat, _classType, _classStatSynergies);
                     statValue *= (1 + (_prestigeStatMultiplier * _legacyPrestige)) * classMultiplier * ((float)_legacyLevel / _legacyMaxLevel);
 
-                    string displayString = $"<color=#00FFFF>{BloodStatTypeAbbreviations[bloodStat]}</color>: <color=#90EE90>{(statValue * 100).ToString("F0") + "%"}</color>";
                     int statModificationId = ModificationIds.GenerateId(1, (int)bloodStat, statValue);
                     UnitStatType unitStatType = (UnitStatType)Enum.Parse(typeof(UnitStatType), bloodStat.ToString());
 
-                    BloodStatBuffs[i] = new()
+                    ModifyUnitStatBuff_DOTS buff = new()
                     {
                         StatType = unitStatType,
                         ModificationType = ModificationType.Add,
@@ -1134,11 +1215,11 @@ internal class CanvasService
                         Id = new(statModificationId)
                     };
 
-                    return displayString;
+                    return (buff, showText ? $"<color=#00FFFF>{BloodStatTypeAbbreviations[bloodStat]}</color>: <color=#90EE90>{statValue * 100:F0}%</color>" : string.Empty);
                 }
             }
 
-            return string.Empty;
+            return default;
         }
         public static void UpdateAbilityData(AbilityTooltipData abilityTooltipData, Entity abilityGroupEntity,
             Entity abilityCastEntity, PrefabGUID abilityGroupPrefabGUID)
@@ -1409,6 +1490,17 @@ internal class CanvasService
                 }
             }
         }
+        internal static void UpdateGamepadProgressBar(float progress, int level, int maxLevel, int prestiges,
+            LocalizedText levelText, Image fill, bool unavailable = false)
+        {
+            fill.fillAmount = level == maxLevel ? 1f : progress;
+
+            string levelLabel = unavailable ? "N/A" : _showPrestige && prestiges > 0
+                ? $"Lv {level} · {IntegerToRoman(prestiges)}"
+                : $"Lv {level}";
+            if (levelText.GetText() != levelLabel)
+                levelText.ForceSet(levelLabel);
+        }
         public static void UpdateClass(PlayerClass classType, LocalizedText classText)
         {
             if (_killSwitch) return;
@@ -1432,74 +1524,39 @@ internal class CanvasService
                 classText.enabled = false;
             }
         }
-        public static void UpdateBloodStats(List<string> bonusStats, List<LocalizedText> statTexts,
-            ref DynamicBuffer<ModifyUnitStatBuff_DOTS> buffer, Func<int, string, string> getStatInfo)
+        public static void UpdateBonusStats(List<string> bonusStats, LocalizedText[] statTexts,
+            ref DynamicBuffer<ModifyUnitStatBuff_DOTS> buffer, int offset,
+            Func<string, bool, (ModifyUnitStatBuff_DOTS Buff, string Text)> getStatInfo)
         {
+            // Compact bars have no detail labels. Their bonuses still feed the character panel.
+            if (statTexts == null && !buffer.IsCreated) return;
+
             for (int i = 0; i < 3; i++)
             {
-                if (bonusStats[i] != "None")
+                var label = statTexts?[i];
+                var stat = i < bonusStats.Count && bonusStats[i] != "None"
+                    ? getStatInfo(bonusStats[i], label != null)
+                    : default;
+
+                // Blood occupies slots 0–2 and weapons 3–5. Clear missing bonuses in place.
+                int slot = offset + i;
+                if (buffer.IsCreated && slot < buffer.Length)
+                    buffer[slot] = stat.Buff;
+
+                if (label == null) continue;
+                if (string.IsNullOrEmpty(stat.Text))
                 {
-                    if (!statTexts[i].enabled)
-                        statTexts[i].enabled = true;
-
-                    if (!statTexts[i].gameObject.active)
-                        statTexts[i].gameObject.SetActive(true);
-
-                    statTexts[i].ForceSet(getStatInfo(i, bonusStats[i]));
-
-                    if (buffer.IsCreated
-                        && BloodStatBuffs[i].Id.Id != 0)
+                    if (label.enabled)
                     {
-                        buffer[i] = BloodStatBuffs[i];
+                        label.ForceSet(string.Empty);
+                        label.enabled = false;
                     }
+                    continue;
                 }
-                else if (bonusStats[i] == "None" && statTexts[i].enabled)
-                {
-                    statTexts[i].ForceSet(string.Empty);
-                    statTexts[i].enabled = false;
 
-                    BloodStatBuffs[i] = default;
-                    if (buffer.IsCreated)
-                    {
-                        buffer[i] = default;
-                    }
-                }
-            }
-        }
-        public static void UpdateWeaponStats(List<string> bonusStats, List<LocalizedText> statTexts,
-            ref DynamicBuffer<ModifyUnitStatBuff_DOTS> buffer, Func<int, string, string> getStatInfo)
-        {
-            for (int i = 0; i < 3; i++)
-            {
-                int j = i + 3; // Weapon stats -> second half of buffer
-
-                if (bonusStats[i] != "None")
-                {
-                    if (!statTexts[i].enabled)
-                        statTexts[i].enabled = true;
-
-                    if (!statTexts[i].gameObject.active)
-                        statTexts[i].gameObject.SetActive(true);
-
-                    statTexts[i].ForceSet(getStatInfo(i, bonusStats[i]));
-
-                    if (buffer.IsCreated
-                        && WeaponStatBuffs[i].Id.Id != 0)
-                    {
-                        buffer[j] = WeaponStatBuffs[i];
-                    }
-                }
-                else if (bonusStats[i] == "None" && statTexts[i].enabled)
-                {
-                    statTexts[i].ForceSet(string.Empty);
-                    statTexts[i].enabled = false;
-
-                    WeaponStatBuffs[i] = default;
-                    if (buffer.IsCreated)
-                    {
-                        buffer[i] = default;
-                    }
-                }
+                if (!label.enabled) label.enabled = true;
+                if (!label.gameObject.active) label.gameObject.SetActive(true);
+                label.ForceSet(stat.Text);
             }
         }
         public static void UpdateFamiliarStats(List<string> familiarStats, List<LocalizedText> statTexts)
@@ -1657,6 +1714,9 @@ internal class CanvasService
         }
         static void ShiftSlotToggle()
         {
+            if (_abilityDummyObject == null)
+                return;
+
             bool active = !_abilityDummyObject.activeSelf;
 
             _abilityDummyObject.SetActive(active);
@@ -1692,7 +1752,45 @@ internal class CanvasService
     }
     public static class InputHUD
     {
-        public static bool IsGamepad => InputActionSystemPatch.IsGamepad;
+        public static bool IsGamepad => Plugin.UseGamepadHUD && UIDataSystem?.UI?.BottomBar != null
+            ? UIDataSystem.IsGamepadHUD
+            : InputActionSystemPatch.IsGamepad;
+
+        internal static BottomBarParent GetGamepadBottomBar() => Plugin.UseGamepadHUD && UIDataSystem?.IsGamepadHUD == true
+            ? UIDataSystem.UI.BottomBar
+            : null;
+
+        internal static AbilityBarEntry GetGamepadAbilitySlot(AbilityBarParent abilityBar, UIElement element)
+        {
+            var entries = abilityBar?.Entries;
+            if (entries == null)
+                return null;
+
+            var input = element switch
+            {
+                UIElement.Experience => ButtonInputAction.Primary,
+                UIElement.Legacy => ButtonInputAction.WeaponSkill1,
+                UIElement.Expertise => ButtonInputAction.WeaponSkill2,
+                UIElement.Familiars => ButtonInputAction.TravelSkill,
+                UIElement.Professions => ButtonInputAction.OffensiveSpell,
+                UIElement.Weekly => ButtonInputAction.DefensiveSpell,
+                UIElement.Daily => ButtonInputAction.UltimateSpell,
+                _ => ButtonInputAction.None
+            };
+
+            // The stock ability mapper uses the binder's input order to address the prefab's entries.
+            var inputs = AbilityBarParent.INPUTS;
+            if (input == ButtonInputAction.None || inputs == null)
+                return null;
+
+            for (int i = 0; i < inputs.Length && i < entries.Count; i++)
+            {
+                if (inputs[i] == input)
+                    return entries[i];
+            }
+
+            return null;
+        }
         static ControllerType _inputDevice = ControllerType.KeyboardAndMouse;
         public readonly struct InputAdaptiveElement(GameObject adaptiveObject, Vector2 keyboardMousePos, Vector2 keyboardMouseAnchorMin,
             Vector2 keyboardMouseAnchorMax, Vector2 keyboardMousePivot, Vector3 keyboardMouseScale, Vector2 controllerPos,
@@ -1774,108 +1872,127 @@ internal class CanvasService
             ref TextMeshProUGUI cooldownText, ref GameObject chargeCooldownTextObject, ref Image cooldownFill,
             ref TextMeshProUGUI chargeCooldownText, ref Image chargeCooldownFillImage, ref GameObject chargeCooldownFillObject,
             ref GameObject abilityEmptyIcon, ref GameObject abilityIcon, ref GameObject keybindObject)
+        {
+            var gamepadBar = GetGamepadBottomBar();
+            GameObject abilityDummyObject = gamepadBar != null
+                ? GetGamepadAbilitySlot(gamepadBar.AbilityBar, UIElement.Experience)?.gameObject
+                : GameObject.Find("HUDCanvas(Clone)/BottomBarCanvas/BottomBar(Clone)/Content/Background/AbilityBar/Abilities/AbilityBarEntry_Dummy/");
+
+            if (abilityDummyObject != null)
+            {
+                GameObject abilitiesObject = gamepadBar != null
+                    ? abilityDummyObject.transform.parent?.gameObject
+                    : GameObject.Find("HUDCanvas(Clone)/BottomBarCanvas/BottomBar(Clone)/Content/Background/AbilityBar/Abilities/");
+                if (abilitiesObject == null)
                 {
-                    GameObject abilityDummyObject = GameObject.Find("HUDCanvas(Clone)/BottomBarCanvas/BottomBar(Clone)/Content/Background/AbilityBar/Abilities/AbilityBarEntry_Dummy/");
+                    Core.Log.LogWarning("AbilityBar abilities container is null; shift slot disabled.");
+                    return;
+                }
 
-                    if (abilityDummyObject != null)
-                    {
-                        GameObject abilitiesObject = GameObject.Find("HUDCanvas(Clone)/BottomBarCanvas/BottomBar(Clone)/Content/Background/AbilityBar/Abilities/");
-                        if (abilitiesObject == null)
-                        {
-                            Core.Log.LogWarning("AbilityBar abilities container is null; shift slot disabled.");
-                            return;
-                        }
+                shiftSlotObject = UnityEngine.Object.Instantiate(abilityDummyObject);
+                RectTransform rectTransform = shiftSlotObject.GetComponent<RectTransform>();
+                RectTransform abilitiesTransform = abilitiesObject.GetComponent<RectTransform>();
 
-                        shiftSlotObject = UnityEngine.Object.Instantiate(abilityDummyObject);
-                        RectTransform rectTransform = shiftSlotObject.GetComponent<RectTransform>();
-                        RectTransform abilitiesTransform = abilitiesObject.GetComponent<RectTransform>();
+                if (rectTransform == null || abilitiesTransform == null)
+                {
+                    Core.Log.LogWarning("AbilityBar transform data is unavailable; shift slot disabled.");
+                    UnityEngine.Object.Destroy(shiftSlotObject);
+                    shiftSlotObject = null;
+                    return;
+                }
 
-                        if (rectTransform == null || abilitiesTransform == null)
-                        {
-                            Core.Log.LogWarning("AbilityBar transform data is unavailable; shift slot disabled.");
-                            UnityEngine.Object.Destroy(shiftSlotObject);
-                            shiftSlotObject = null;
-                            return;
-                        }
+                UnityEngine.Object.DontDestroyOnLoad(shiftSlotObject);
+                SceneManager.MoveGameObjectToScene(shiftSlotObject, SceneManager.GetSceneByName("VRisingWorld"));
 
-                        UnityEngine.Object.DontDestroyOnLoad(shiftSlotObject);
-                        SceneManager.MoveGameObjectToScene(shiftSlotObject, SceneManager.GetSceneByName("VRisingWorld"));
+                shiftSlotObject.transform.SetParent(abilitiesTransform, false);
+                shiftSlotObject.SetActive(false);
 
-                        shiftSlotObject.transform.SetParent(abilitiesTransform, false);
-                        shiftSlotObject.SetActive(false);
+                shiftSlotEntry = shiftSlotObject.GetComponent<AbilityBarEntry>();
+                if (shiftSlotEntry == null)
+                {
+                    Core.Log.LogWarning("AbilityBarEntry component is unavailable; skipping the Shift slot.");
+                    UnityEngine.Object.Destroy(shiftSlotObject);
+                    shiftSlotObject = null;
+                    return;
+                }
 
-                        shiftSlotEntry = shiftSlotObject.GetComponent<AbilityBarEntry>();
-                        shiftSlotEntry._CurrentUIState.CachedInputVersion = 3;
-                        uiState = shiftSlotEntry._CurrentUIState;
+                shiftSlotEntry._CurrentUIState.CachedInputVersion = 3;
+                uiState = shiftSlotEntry._CurrentUIState;
 
-                        cooldownObject = FindTargetUIObject(rectTransform, "CooldownParent").gameObject;
-                        cooldownText = FindTargetUIObject(rectTransform, "Cooldown").GetComponent<TextMeshProUGUI>();
-                        cooldownText.SetText("");
-                        cooldownText.alpha = 1f;
-                        cooldownText.color = Color.white;
-                        cooldownText.enabled = true;
+                cooldownObject = FindTargetUIObject(rectTransform, "CooldownParent");
+                cooldownText = gamepadBar != null ? shiftSlotEntry.CooldownText : FindTargetUIObject(rectTransform, "Cooldown")?.GetComponent<TextMeshProUGUI>();
+                cooldownFill = gamepadBar != null ? shiftSlotEntry.CooldownFillImage : FindTargetUIObject(rectTransform, "CooldownOverlayFill")?.GetComponent<Image>();
+                chargeCooldownFillImage = gamepadBar != null ? shiftSlotEntry.ChargesCooldownImage : FindTargetUIObject(rectTransform, "ChargeCooldownImage")?.GetComponent<Image>();
+                chargeCooldownText = gamepadBar != null ? shiftSlotEntry.ChargesText : FindTargetUIObject(rectTransform, "ChargeCooldown")?.GetComponent<TextMeshProUGUI>();
+                abilityEmptyIcon = gamepadBar != null ? shiftSlotEntry.EmptyAblityIconImage?.gameObject : FindTargetUIObject(rectTransform, "EmptyIcon");
+                abilityIcon = gamepadBar != null ? shiftSlotEntry.AbilityIconImage?.gameObject : FindTargetUIObject(rectTransform, "Icon");
+                TextMeshProUGUI keybindText = gamepadBar != null
+                    ? shiftSlotEntry.KeybindText
+                    : rectTransform.Find("KeybindBackground/Keybind")?.GetComponent<TextMeshProUGUI>();
+                if (cooldownObject == null || cooldownText == null || cooldownFill == null || chargeCooldownFillImage == null
+                    || chargeCooldownText == null || abilityEmptyIcon == null || abilityIcon == null || keybindText == null)
+                {
+                    Core.Log.LogWarning("Ability bar entry is missing a Shift slot graphic; skipping the Shift slot.");
+                    UnityEngine.Object.Destroy(shiftSlotObject);
+                    shiftSlotObject = null;
+                    shiftSlotEntry = null;
+                    return;
+                }
 
-                        cooldownFill = FindTargetUIObject(rectTransform, "CooldownOverlayFill").GetComponent<Image>();
-                        cooldownFill.fillAmount = 0f;
-                        cooldownFill.enabled = true;
+                cooldownText.SetText("");
+                cooldownText.alpha = 1f;
+                cooldownText.color = Color.white;
+                cooldownText.enabled = true;
 
-                        chargeCooldownFillObject = FindTargetUIObject(rectTransform, "ChargeCooldownImage");
-                        chargeCooldownFillImage = chargeCooldownFillObject.GetComponent<Image>();
-                        chargeCooldownFillImage.fillOrigin = 2;
-                        chargeCooldownFillImage.fillAmount = 0f;
-                        chargeCooldownFillImage.fillMethod = Image.FillMethod.Radial360;
-                        chargeCooldownFillImage.fillClockwise = true;
-                        chargeCooldownFillImage.enabled = true;
+                cooldownFill.fillAmount = 0f;
+                cooldownFill.enabled = true;
 
-                        chargeCooldownTextObject = FindTargetUIObject(rectTransform, "ChargeCooldown");
-                        chargeCooldownText = chargeCooldownTextObject.GetComponent<TextMeshProUGUI>();
-                        chargeCooldownText.SetText("");
-                        chargeCooldownText.alpha = 1f;
-                        chargeCooldownText.color = Color.white;
-                        chargeCooldownText.enabled = true;
+                chargeCooldownFillObject = chargeCooldownFillImage.gameObject;
+                chargeCooldownFillImage.fillOrigin = 2;
+                chargeCooldownFillImage.fillAmount = 0f;
+                chargeCooldownFillImage.fillMethod = Image.FillMethod.Radial360;
+                chargeCooldownFillImage.fillClockwise = true;
+                chargeCooldownFillImage.enabled = true;
 
-                        // chargeUpFill = FindTargetUIObject(rectTransform, "ChargeUpFill").GetComponent<Image>();
-                        // chargeUpFill.fillAmount = 0f;
-                        // chargeUpFill.enabled = true;
+                chargeCooldownTextObject = chargeCooldownText.gameObject;
+                chargeCooldownText.SetText("");
+                chargeCooldownText.alpha = 1f;
+                chargeCooldownText.color = Color.white;
+                chargeCooldownText.enabled = true;
 
-                        abilityEmptyIcon = FindTargetUIObject(rectTransform, "EmptyIcon");
-                        abilityEmptyIcon.SetActive(false);
+                // chargeUpFill = FindTargetUIObject(rectTransform, "ChargeUpFill").GetComponent<Image>();
+                // chargeUpFill.fillAmount = 0f;
+                // chargeUpFill.enabled = true;
 
-                        abilityIcon = FindTargetUIObject(rectTransform, "Icon");
-                        abilityIcon.SetActive(true);
+                abilityEmptyIcon.SetActive(false);
 
-                        keybindObject = GameObject.Find("HUDCanvas(Clone)/BottomBarCanvas/BottomBar(Clone)/Content/Background/AbilityBar/Abilities/AbilityBarEntry_Dummy(Clone)/KeybindBackground/Keybind/");
-                        if (keybindObject == null)
-                        {
-                            Core.Log.LogWarning("Shift slot keybind object is null; shift slot disabled.");
-                            UnityEngine.Object.Destroy(shiftSlotObject);
-                            shiftSlotObject = null;
-                            return;
-                        }
+                abilityIcon.SetActive(true);
 
-                        TextMeshProUGUI keybindText = keybindObject.GetComponent<TextMeshProUGUI>();
-                        keybindText.SetText("Shift");
-                        keybindText.enabled = true;
+                keybindObject = keybindText.gameObject;
+                keybindText.SetText("Shift");
+                keybindText.enabled = true;
+                if (gamepadBar != null && shiftSlotEntry.KeybindImageContainer != null)
+                    shiftSlotEntry.KeybindImageContainer.SetActive(false);
 
-                        //RectTransform layoutTransform = keybindImageLayout.GetComponent<RectTransform>();
-                        //keybindImageObject = GameObject.Find("HUDCanvas(Clone)/BottomBarCanvas/BottomBar(Clone)/Content/Background/AbilityBar/Abilities/AbilityBarEntry_Dummy(Clone)/KeybindBackground/KeybindImageLayout/KeybindImage/");
-                        //keybindImage = keybindImageObject.GetComponent<Image>();
-                        //keybindImageObject.SetActive(false);
+                //RectTransform layoutTransform = keybindImageLayout.GetComponent<RectTransform>();
+                //keybindImageObject = GameObject.Find("HUDCanvas(Clone)/BottomBarCanvas/BottomBar(Clone)/Content/Background/AbilityBar/Abilities/AbilityBarEntry_Dummy(Clone)/KeybindBackground/KeybindImageLayout/KeybindImage/");
+                //keybindImage = keybindImageObject.GetComponent<Image>();
+                //keybindImageObject.SetActive(false);
 
-                        ObjectStates.Add(shiftSlotObject, true);
+                ObjectStates.Add(shiftSlotObject, true);
                 DataHUD.GameObjects.Add(UIElement.ShiftSlot, shiftSlotObject);
 
-                        SimpleStunButton stunButton = shiftSlotObject.AddComponent<SimpleStunButton>();
-                        if (ToggleHUD.ActionToggles.TryGetValue((int)UIElement.ShiftSlot, out var toggleAction))
-                        {
-                            stunButton.onClick.AddListener(new Action(toggleAction));
-                        }
-                    }
-                    else
-                    {
-                        Core.Log.LogWarning("AbilityBarEntry_Dummy is null!");
-                    }
+                SimpleStunButton stunButton = shiftSlotObject.AddComponent<SimpleStunButton>();
+                if (ToggleHUD.ActionToggles.TryGetValue((int)UIElement.ShiftSlot, out var toggleAction))
+                {
+                    stunButton.onClick.AddListener(new Action(toggleAction));
                 }
+            }
+            else
+            {
+                Core.Log.LogWarning("AbilityBarEntry_Dummy is null!");
+            }
+        }
         public static void ConfigureQuestWindow(ref GameObject questObject, UIElement questType, Color headerColor,
             ref LocalizedText header, ref LocalizedText subHeader, ref Image questIcon)
         {
@@ -2009,6 +2126,153 @@ internal class CanvasService
             // controllerScale: questTransform.localScale
             );
         }
+        internal static bool TryConfigureGamepadProgressBar(UIElement element, Color32 fillColor,
+            ref GameObject barObject, ref Image barFill, ref LocalizedText barLevel, Sprite icon = null)
+        {
+            var gamepadBar = GetGamepadBottomBar();
+            if (gamepadBar == null)
+                return false;
+
+            bool isExperience = element == UIElement.Experience;
+            bool isFamiliar = element == UIElement.Familiars;
+            bool showXpText = isExperience && icon == null;
+            var nativeFill = gamepadBar.InventorySlotsFillImage;
+            var nativeLevel = gamepadBar.InventorySlotsText;
+            var nativeTrack = nativeFill != null ? nativeFill.transform.parent.GetComponent<Image>() : null;
+            var nativeHeader = showXpText
+                ? nativeTrack?.transform.Find("InvHeaderBG/InvBarHeader")?.GetComponent<LocalizedText>()
+                : null;
+            var row = element switch
+            {
+                UIElement.Experience => gamepadBar.ActionBar?.transform.Find("SlotContainerObject/TopRow"),
+                UIElement.Familiars => gamepadBar.AbilityBar?.transform.Find("Abilities/TopLayout"),
+                _ => gamepadBar.ActionBar?.transform.Find("SlotContainerObject/BottomRow/HoldActions")
+            };
+            if (nativeTrack == null || nativeLevel == null || row == null || (showXpText ? nativeHeader == null : icon == null))
+            {
+                Core.Log.LogWarning($"The gamepad visuals or row anchor for {element} are missing. Using the standard bar.");
+                return false;
+            }
+
+            // Only reuse the graphics subtree. The inventory track's CharacterHUDEntry belongs to the game.
+            var bar = new GameObject($"Eclipse_{element}Bar", new Il2CppReferenceArray<Il2CppSystem.Type>(
+                new[] { Il2CppType.Of<RectTransform>() }));
+            bar.SetActive(false);
+            var rect = bar.GetComponent<RectTransform>();
+            rect.pivot = new Vector2(0.5f, 0f);
+            const float rowGap = 4f;
+            if (isExperience)
+            {
+                rect.SetParent(row, false);
+                rect.anchorMin = rect.anchorMax = new Vector2(0.5f, 1f);
+                rect.anchoredPosition = new Vector2(0f, rowGap);
+                rect.sizeDelta = nativeTrack.rectTransform.sizeDelta;
+                bar.AddComponent<LayoutElement>().ignoreLayout = true;
+            }
+            else if (isFamiliar)
+            {
+                // TopLayout sizes itself to the three abilities. Follow its final width without affecting layout.
+                bar.AddComponent<LayoutElement>().ignoreLayout = true;
+                rect.SetParent(row, false);
+                const float inset = 4f;
+                rect.anchorMin = new Vector2(0f, 1f);
+                rect.anchorMax = Vector2.one;
+                rect.offsetMin = new Vector2(inset, rowGap);
+                rect.offsetMax = new Vector2(-inset, rowGap + nativeTrack.rectTransform.sizeDelta.y);
+            }
+            else
+            {
+                rect.SetParent(GetGamepadSecondaryProgressParent(row), false);
+                bool isLegacy = element == UIElement.Legacy;
+                const float sideInset = 5f;
+                const float halfCenterGap = 6f;
+                rect.anchorMin = new Vector2(isLegacy ? 0f : 0.5f, 1f);
+                rect.anchorMax = new Vector2(isLegacy ? 0.5f : 1f, 1f);
+                rect.offsetMin = new Vector2(isLegacy ? sideInset : halfCenterGap, rowGap);
+                rect.offsetMax = new Vector2(isLegacy ? -halfCenterGap : -sideInset,
+                    rowGap + nativeTrack.rectTransform.sizeDelta.y);
+            }
+
+            var track = bar.AddComponent<Image>();
+            track.sprite = nativeTrack.sprite;
+            track.material = nativeTrack.material;
+            track.color = nativeTrack.color;
+            track.type = nativeTrack.type;
+            track.pixelsPerUnitMultiplier = nativeTrack.pixelsPerUnitMultiplier;
+            track.preserveAspect = nativeTrack.preserveAspect;
+
+            var fill = UnityEngine.Object.Instantiate(nativeFill.gameObject, rect, false).GetComponent<Image>();
+            var level = UnityEngine.Object.Instantiate(nativeLevel.transform.parent.gameObject, rect, false)
+                .GetComponentInChildren<LocalizedText>(true);
+            if (showXpText)
+            {
+                _experienceHeader = UnityEngine.Object.Instantiate(nativeHeader.transform.parent.gameObject, rect, false)
+                    .GetComponentInChildren<LocalizedText>(true);
+            }
+            else
+            {
+                var iconObject = new GameObject("Icon", new Il2CppReferenceArray<Il2CppSystem.Type>(
+                    new[] { Il2CppType.Of<RectTransform>() }));
+                var iconRect = iconObject.GetComponent<RectTransform>();
+                iconRect.SetParent(rect, false);
+                iconRect.anchorMin = iconRect.anchorMax = new Vector2(0f, 1f);
+                iconRect.pivot = Vector2.zero;
+                // The paw has transparent padding. Keep its center aligned with the 16-unit icons.
+                iconRect.anchoredPosition = isFamiliar ? new Vector2(-2f, -1f) : new Vector2(0f, 1f);
+                iconRect.sizeDelta = isFamiliar ? new Vector2(20f, 20f) : new Vector2(16f, 16f);
+
+                var iconImage = iconObject.AddComponent<Image>();
+                iconImage.sprite = icon;
+                iconImage.preserveAspect = true;
+                if (isExperience)
+                    iconImage.color = new Color32(0xD3, 0xC5, 0xA6, 0xFF);
+            }
+            foreach (var graphic in bar.GetComponentsInChildren<Graphic>(true))
+            {
+                graphic.gameObject.layer = gamepadBar.gameObject.layer;
+                graphic.raycastTarget = false;
+            }
+
+            fill.color = fillColor;
+            fill.fillAmount = 0f;
+            barObject = bar;
+            barFill = fill;
+            barLevel = level;
+            bar.SetActive(true);
+            if (showXpText)
+                _experienceHeader.ForceSet("XP");
+            level.ForceSet("Lv 0");
+
+            // Preserve the spacing of the other Eclipse progress bars.
+            _barNumber++;
+            ObjectStates.Add(bar, true);
+            DataHUD.GameObjects.Add(element, bar);
+            return true;
+        }
+
+        static Transform GetGamepadSecondaryProgressParent(Transform itemRow)
+        {
+            if (_gamepadSecondaryProgress != null)
+                return _gamepadSecondaryProgress.transform;
+
+            var layout = new GameObject("Eclipse_SecondaryProgress", new Il2CppReferenceArray<Il2CppSystem.Type>(
+                new[] { Il2CppType.Of<RectTransform>() }));
+            var rect = layout.GetComponent<RectTransform>();
+            rect.SetParent(itemRow, false);
+            rect.anchorMin = Vector2.zero;
+            rect.anchorMax = Vector2.one;
+            rect.offsetMin = rect.offsetMax = Vector2.zero;
+            layout.AddComponent<LayoutElement>().ignoreLayout = true;
+
+            // The second slot row dims when its controller modifier is up.
+            _gamepadSecondaryProgress = layout.AddComponent<CanvasGroup>();
+            _gamepadSecondaryProgress.ignoreParentGroups = true;
+            _gamepadSecondaryProgress.blocksRaycasts = false;
+            _gamepadSecondaryProgress.interactable = false;
+            _gamepadSecondaryProgress.alpha = UIDataSystem._InputActionSystem?.ControllerType == ControllerType.KeyboardAndMouse ? 1f : 0f;
+            return rect;
+        }
+
         public static void ConfigureHorizontalProgressBar(ref GameObject barGameObject, ref GameObject informationPanelObject, ref Image fill,
             ref LocalizedText level, ref LocalizedText header, UIElement element, Color fillColor,
             ref LocalizedText firstText, ref LocalizedText secondText, ref LocalizedText thirdText)

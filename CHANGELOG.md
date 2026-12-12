@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+## v1.4.0
+
+- added an optional gamepad bottom bar with keyboard and mouse bindings, direct access to all eight hotbar slots, and input-specific prompts
+- added compact Experience, Legacy, Expertise and Familiar bars with distinct icons and a separator between level and prestige
+- moved chat and the crafting timer clear of the raised HUD rows when using keyboard and mouse
+- kept Bloodcraft registration on protocol 1.3.0 so Eclipse updates can use independent version numbers
+
 ## v1.3.17
 
 - added prerelease note generation and changelog turnover validation for GitHub and Thunderstore release flows

@@ -41,6 +41,9 @@ internal static class InitializationPatches
     {
         if (!_setCanvas && Core._initialized)
         {
+            if (Plugin.UseGamepadHUD && Core.SystemService.UIDataSystem?.UI?.BottomBar == null)
+                return;
+
             _setCanvas = true;
             Core.SetCanvas(canvas);
         }
@@ -102,6 +105,7 @@ internal static class InitializationPatches
         _inventorySubMenu = null;
 
         CanvasService.ResetState();
+        GamepadHUDPatch.Reset();
         Core.Reset();
     }
 }
