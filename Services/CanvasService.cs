@@ -131,10 +131,10 @@ internal class CanvasService
                     if (_usesGamepadLegacyBar)
                         UpdateGamepadProgressBar(_legacyProgress, _legacyLevel, _legacyMaxLevel, _legacyPrestige, _legacyText, _legacyFill, _legacyType == "Frailed");
                     else
-                    {
                         UpdateBar(_legacyProgress, _legacyLevel, _legacyMaxLevel, _legacyPrestige, _legacyText, _legacyHeader, _legacyFill, UIElement.Legacy, _legacyType);
-                        UpdateBloodStats(_legacyBonusStats, [_firstLegacyStat, _secondLegacyStat, _thirdLegacyStat], ref buffer, GetBloodStatInfo);
-                    }
+
+                    UpdateBonusStats(_legacyBonusStats, _usesGamepadLegacyBar ? null : [_firstLegacyStat, _secondLegacyStat, _thirdLegacyStat],
+                        ref buffer, 0, GetBloodStatInfo);
                 }
                 catch (Exception e)
                 {
@@ -149,10 +149,10 @@ internal class CanvasService
                     if (_usesGamepadExpertiseBar)
                         UpdateGamepadProgressBar(_expertiseProgress, _expertiseLevel, _expertiseMaxLevel, _expertisePrestige, _expertiseText, _expertiseFill);
                     else
-                    {
                         UpdateBar(_expertiseProgress, _expertiseLevel, _expertiseMaxLevel, _expertisePrestige, _expertiseText, _expertiseHeader, _expertiseFill, UIElement.Expertise, _expertiseType);
-                        UpdateWeaponStats(_expertiseBonusStats, [_firstExpertiseStat, _secondExpertiseStat, _thirdExpertiseStat], ref buffer, GetWeaponStatInfo);
-                    }
+
+                    UpdateBonusStats(_expertiseBonusStats, _usesGamepadExpertiseBar ? null : [_firstExpertiseStat, _secondExpertiseStat, _thirdExpertiseStat],
+                        ref buffer, 3, GetWeaponStatInfo);
                 }
                 catch (Exception e)
                 {
@@ -1027,8 +1027,6 @@ internal class CanvasService
         public static readonly Dictionary<UnitStatType, LocalizedText> BloodAttributeTexts = [];
         public static readonly Dictionary<UnitStatType, LocalizedText> WeaponAttributeTexts = [];
 
-        public static readonly List<ModifyUnitStatBuff_DOTS> BloodStatBuffs = [default, default, default];
-        public static readonly List<ModifyUnitStatBuff_DOTS> WeaponStatBuffs = [default, default, default];
         public static void UpdateAttributeType(UnitStatType unitStatType, Sprite sprite)
         {
             if (BloodAttributeTexts.TryGetValue(unitStatType, out LocalizedText localizedText))
@@ -1161,7 +1159,7 @@ internal class CanvasService
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static string GetWeaponStatInfo(int i, string statType)
+        public static (ModifyUnitStatBuff_DOTS Buff, string Text) GetWeaponStatInfo(string statType, bool showText)
         {
             if (Enum.TryParse(statType, out WeaponStatType weaponStatType))
             {
@@ -1173,7 +1171,7 @@ internal class CanvasService
                     int statModificationId = ModificationIds.GenerateId(0, (int)weaponStatType, statValue);
                     UnitStatType unitStatType = (UnitStatType)Enum.Parse(typeof(UnitStatType), weaponStatType.ToString());
 
-                    WeaponStatBuffs[i] = new()
+                    ModifyUnitStatBuff_DOTS buff = new()
                     {
                         StatType = unitStatType,
                         ModificationType = ModificationType.Add,
@@ -1185,15 +1183,15 @@ internal class CanvasService
                         Id = new(statModificationId)
                     };
 
-                    return FormatWeaponStatBar(weaponStatType, statValue);
+                    return (buff, showText ? FormatWeaponStatBar(weaponStatType, statValue) : string.Empty);
                 }
             }
 
-            return string.Empty;
+            return default;
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static string GetBloodStatInfo(int i, string statType)
+        public static (ModifyUnitStatBuff_DOTS Buff, string Text) GetBloodStatInfo(string statType, bool showText)
         {
             if (Enum.TryParse(statType, out BloodStatType bloodStat))
             {
@@ -1202,11 +1200,10 @@ internal class CanvasService
                     float classMultiplier = ClassSynergy(bloodStat, _classType, _classStatSynergies);
                     statValue *= (1 + (_prestigeStatMultiplier * _legacyPrestige)) * classMultiplier * ((float)_legacyLevel / _legacyMaxLevel);
 
-                    string displayString = $"<color=#00FFFF>{BloodStatTypeAbbreviations[bloodStat]}</color>: <color=#90EE90>{(statValue * 100).ToString("F0") + "%"}</color>";
                     int statModificationId = ModificationIds.GenerateId(1, (int)bloodStat, statValue);
                     UnitStatType unitStatType = (UnitStatType)Enum.Parse(typeof(UnitStatType), bloodStat.ToString());
 
-                    BloodStatBuffs[i] = new()
+                    ModifyUnitStatBuff_DOTS buff = new()
                     {
                         StatType = unitStatType,
                         ModificationType = ModificationType.Add,
@@ -1218,11 +1215,11 @@ internal class CanvasService
                         Id = new(statModificationId)
                     };
 
-                    return displayString;
+                    return (buff, showText ? $"<color=#00FFFF>{BloodStatTypeAbbreviations[bloodStat]}</color>: <color=#90EE90>{statValue * 100:F0}%</color>" : string.Empty);
                 }
             }
 
-            return string.Empty;
+            return default;
         }
         public static void UpdateAbilityData(AbilityTooltipData abilityTooltipData, Entity abilityGroupEntity,
             Entity abilityCastEntity, PrefabGUID abilityGroupPrefabGUID)
@@ -1527,74 +1524,39 @@ internal class CanvasService
                 classText.enabled = false;
             }
         }
-        public static void UpdateBloodStats(List<string> bonusStats, List<LocalizedText> statTexts,
-            ref DynamicBuffer<ModifyUnitStatBuff_DOTS> buffer, Func<int, string, string> getStatInfo)
+        public static void UpdateBonusStats(List<string> bonusStats, LocalizedText[] statTexts,
+            ref DynamicBuffer<ModifyUnitStatBuff_DOTS> buffer, int offset,
+            Func<string, bool, (ModifyUnitStatBuff_DOTS Buff, string Text)> getStatInfo)
         {
+            // Compact bars have no detail labels. Their bonuses still feed the character panel.
+            if (statTexts == null && !buffer.IsCreated) return;
+
             for (int i = 0; i < 3; i++)
             {
-                if (bonusStats[i] != "None")
+                var label = statTexts?[i];
+                var stat = i < bonusStats.Count && bonusStats[i] != "None"
+                    ? getStatInfo(bonusStats[i], label != null)
+                    : default;
+
+                // Blood occupies slots 0–2 and weapons 3–5. Clear missing bonuses in place.
+                int slot = offset + i;
+                if (buffer.IsCreated && slot < buffer.Length)
+                    buffer[slot] = stat.Buff;
+
+                if (label == null) continue;
+                if (string.IsNullOrEmpty(stat.Text))
                 {
-                    if (!statTexts[i].enabled)
-                        statTexts[i].enabled = true;
-
-                    if (!statTexts[i].gameObject.active)
-                        statTexts[i].gameObject.SetActive(true);
-
-                    statTexts[i].ForceSet(getStatInfo(i, bonusStats[i]));
-
-                    if (buffer.IsCreated
-                        && BloodStatBuffs[i].Id.Id != 0)
+                    if (label.enabled)
                     {
-                        buffer[i] = BloodStatBuffs[i];
+                        label.ForceSet(string.Empty);
+                        label.enabled = false;
                     }
+                    continue;
                 }
-                else if (bonusStats[i] == "None" && statTexts[i].enabled)
-                {
-                    statTexts[i].ForceSet(string.Empty);
-                    statTexts[i].enabled = false;
 
-                    BloodStatBuffs[i] = default;
-                    if (buffer.IsCreated)
-                    {
-                        buffer[i] = default;
-                    }
-                }
-            }
-        }
-        public static void UpdateWeaponStats(List<string> bonusStats, List<LocalizedText> statTexts,
-            ref DynamicBuffer<ModifyUnitStatBuff_DOTS> buffer, Func<int, string, string> getStatInfo)
-        {
-            for (int i = 0; i < 3; i++)
-            {
-                int j = i + 3; // Weapon stats -> second half of buffer
-
-                if (bonusStats[i] != "None")
-                {
-                    if (!statTexts[i].enabled)
-                        statTexts[i].enabled = true;
-
-                    if (!statTexts[i].gameObject.active)
-                        statTexts[i].gameObject.SetActive(true);
-
-                    statTexts[i].ForceSet(getStatInfo(i, bonusStats[i]));
-
-                    if (buffer.IsCreated
-                        && WeaponStatBuffs[i].Id.Id != 0)
-                    {
-                        buffer[j] = WeaponStatBuffs[i];
-                    }
-                }
-                else if (bonusStats[i] == "None" && statTexts[i].enabled)
-                {
-                    statTexts[i].ForceSet(string.Empty);
-                    statTexts[i].enabled = false;
-
-                    WeaponStatBuffs[i] = default;
-                    if (buffer.IsCreated)
-                    {
-                        buffer[i] = default;
-                    }
-                }
+                if (!label.enabled) label.enabled = true;
+                if (!label.gameObject.active) label.gameObject.SetActive(true);
+                label.ForceSet(stat.Text);
             }
         }
         public static void UpdateFamiliarStats(List<string> familiarStats, List<LocalizedText> statTexts)
